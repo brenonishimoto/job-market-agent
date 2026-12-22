@@ -1,0 +1,41 @@
+# Ambientes virtuais Python
+.venv/
+venv/
+env/
+
+# Caches e artefatos de build/testes
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+htmlcov/
+.coverage
+
+# Variáveis de ambiente e segredos
+.env
+.env.*
+!.env.example
+
+# Bancos de dados SQLite gerados localmente
+data/jobs.db
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Relatórios gerados em runtime (mantém .gitkeep e relatórios de exemplo)
+reports/*.md
+!reports/example_*.md
+
+# Arquivos de IDE e sistema operacional
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
