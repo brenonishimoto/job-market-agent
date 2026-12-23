@@ -16,7 +16,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from src.agent.state import AgentState
-from src.config import get_gemini_model, get_max_iterations, get_max_sql_retries
+from src.config import (
+    get_gemini_model,
+    get_gemini_thinking_level,
+    get_llm_max_retries,
+    get_llm_timeout,
+    get_max_iterations,
+    get_max_sql_retries,
+)
 from src.tools.file_tool import create_file_tool
 from src.tools.sql_tool import (
     SQL_EXECUTION_ERROR_PREFIX,
@@ -56,7 +63,10 @@ Mandatory operational guidelines:
 3. If `run_sql_query` returns `SQL_EXECUTION_ERROR` or `SQL_VALIDATION_ERROR`, carefully read the SQLite diagnostic message, fix the query, and retry.
 4. Use `web_search` to cross-reference companies found in the database with recent news (funding, product launches, AI initiatives) and cite the source URLs.
 5. When the user asks for a saved dossier or report, write complete, well-formatted Markdown content and save it with `save_markdown_report` (pass only the filename without folder paths).
-6. Avoid redundant tool calls. Once you have all required evidence (and saved the report if requested), deliver the consolidated final answer.
+6. Seniority levels are strictly distinct: `Intern` (internships/estágio/trainee), `Junior`, `Mid-level`, `Senior`, `Staff/Lead`, and `Unspecified` (jobs without explicit seniority in the posting). Never include `Intern`/`Estágio`/`Trainee` roles when the user asks for `Junior` roles unless they explicitly request internships.
+7. Job titles in Brazil appear in both English and Portuguese (e.g., `AI Engineer` and `Engenheiro de IA`, `Fullstack Developer` and `Desenvolvedor Fullstack`, `Data Scientist` and `Cientista de Dados` represent the same roles). Always match both English and Portuguese variants in SQL filters.
+8. Whenever listing specific job postings to the user, include the `job_url` column from the database so the user always gets clickable links to apply.
+9. Avoid redundant tool calls. Once you have all required evidence (and saved the report if requested), deliver the consolidated final answer.
 
 Current execution status:
 - Current iteration: {next_iteration}/{max_iterations}
@@ -95,13 +105,41 @@ def _is_sql_error(output: str) -> bool:
     return text.startswith((SQL_EXECUTION_ERROR_PREFIX, SQL_VALIDATION_ERROR_PREFIX))
 
 
-def create_llm(model: str | None = None, temperature: float = 0.2) -> BaseChatModel:
-    """Instantiate the configured ChatGoogleGenerativeAI model."""
+def create_llm(
+    model: str | None = None,
+    temperature: float | None = None,
+    thinking_level: str | None = None,
+    timeout: int | None = None,
+    max_retries: int | None = None,
+) -> BaseChatModel:
+    """Instantiate the configured ChatGoogleGenerativeAI model with safe timeouts and defaults."""
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     model_name = model or get_gemini_model()
-    logger.info("Initializing Gemini LLM: %s (temperature=%.2f)", model_name, temperature)
-    return ChatGoogleGenerativeAI(model=model_name, temperature=temperature)
+    effective_thinking = thinking_level or get_gemini_thinking_level()
+    effective_timeout = timeout if timeout is not None else get_llm_timeout()
+    effective_retries = max_retries if max_retries is not None else get_llm_max_retries()
+
+    kwargs: dict[str, Any] = {
+        "model": model_name,
+        "timeout": effective_timeout,
+        "max_retries": effective_retries,
+    }
+
+    # Gemini 3+ models use thinking_level and fixed sampling defaults (avoiding temperature warnings)
+    if "gemini-3" in model_name.lower() or "gemini-4" in model_name.lower():
+        kwargs["thinking_level"] = effective_thinking
+    elif temperature is not None:
+        kwargs["temperature"] = temperature
+
+    logger.info(
+        "Initializing Gemini LLM: %s (thinking_level=%s, timeout=%ds, max_retries=%d)",
+        model_name,
+        kwargs.get("thinking_level", "default"),
+        effective_timeout,
+        effective_retries,
+    )
+    return ChatGoogleGenerativeAI(**kwargs)
 
 
 def build_default_tools(

@@ -93,7 +93,9 @@ job-market-agent/
 │   ├── config.py                           # Configurações via .env e setup padrão de logging
 │   ├── cli.py                              # CLI interativa com streaming passo a passo e memória por sessão
 │   ├── data/
-│   │   └── ingest.py                       # Script CLI de ingestão (--source sample | --source live via JobSpy)
+│   │   ├── ingest.py                       # Script CLI de ingestão (--source sample | --source live via JobSpy)
+│   │   ├── search.py                       # Serviço parametrizado read-only de filtros e paginação de vagas
+│   │   └── synonyms.py                     # Expansão bilíngue EN/PT-BR de cargos (AI Engineer <-> Engenheiro de IA)
 │   ├── tools/
 │   │   ├── sql_tool.py                     # get_db_schema e run_sql_query (read-only estrito + auto-correção)
 │   │   ├── web_tool.py                     # web_search gratuita via ddgs com timeout e tratamento de erros
@@ -218,20 +220,33 @@ Para incluir também **lotes conservadores no LinkedIn** (limitados internamente
 python -m src.data.ingest --source live --search-terms "AI Engineer" --results-indeed 25 --include-linkedin --results-linkedin 10
 ```
 
-### 4. Executar a CLI Interativa
+### 4. Executar a CLI Interativa com Rich (Busca Guiada + Chat com Agente de IA)
 
 ```bash
 python -m src.cli
 ```
 
-Comandos disponíveis na sessão:
+Ao iniciar, a CLI abre uma interface limpa com `Rich` (os logs detalhados de `logging` ficam salvos em `logs/agent.log` sem poluir o terminal; passe `--verbose` se quiser exibi-los no console):
+
+1. **Escolha a Base de Dados:**
+   - **`[1] Sample mode`** — carrega instantaneamente as 40 vagas de amostra no `data/jobs.db`.
+   - **`[2] Live mode`** — **fluxo orientado a requisitos**: você define primeiro o cargo, senioridade (`Junior` exclui estritamente `Intern`/Estágio), modelo de trabalho, skills e localização; a CLI expande automaticamente sinônimos bilíngues EN/PT-BR (ex.: `AI Engineer` <-> `Engenheiro de IA`), coleta todas as vagas reais disponíveis via JobSpy (`fetch_all=True`) e já abre a tabela paginada filtrada.
+2. **Escolha o Fluxo:**
+   - **`[1] Guided Job Search`** — informe primeiro os requisitos desejados (cargo/palavra-chave, senioridade com **`Junior` estritamente separado de `Intern`/Estágio** e vagas sem senioridade explícita em **`Unspecified`**, modelo de trabalho, skills, localização, salário mínimo) e navegue pelas vagas em uma tabela estilizada com paginação simples (`n` próxima página, `p` página anterior, `t` alternar para a aba **Unspecified Seniority**, `<ID>` detalhes da vaga, `a` analisar esse recorte com o Agente de IA, `f` novos filtros, `c` ir para o Chat IA).
+   - **`[2] AI Analyst Chat`** — conversa livre multi-turno com o agente LangGraph (`SQL + Busca Web + Dossiê Markdown`) com respostas renderizadas em Markdown.
+
+Você também pode pular o menu inicial usando `--mode sample` ou `--mode live`.
+
+Comandos disponíveis no modo Chat:
+- `/search` — abre o formulário guiado de filtros e paginação de vagas
+- `/mode` — alterna entre base Sample e coleta Live durante a sessão
 - `/new` — inicia uma nova sessão (`thread_id`) com memória limpa
 - `/help` — exibe exemplos de perguntas
 - `/exit` — encerra o terminal
 
 Modo de pergunta única (não interativo):
 ```bash
-python -m src.cli -q "Quais stacks mais aparecem para AI Engineer no Brasil e qual a faixa salarial média?"
+python -m src.cli --mode sample -q "Quais stacks mais aparecem para AI Engineer no Brasil e qual a faixa salarial média?"
 ```
 
 ---
@@ -293,6 +308,9 @@ A cada `push` ou `pull_request` na branch `main`, o GitHub Actions executa autom
 |---|---|---|
 | `GOOGLE_API_KEY` | *(obrigatória)* | Chave da API Gemini obtida no Google AI Studio |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | ID do modelo Gemini utilizado pelo agente |
+| `GEMINI_THINKING_LEVEL` | `low` | Nível de raciocínio para Gemini 3+ (`low`, `medium`, `high`) |
+| `LLM_TIMEOUT` | `60` | Timeout HTTP em segundos por requisição à API Gemini |
+| `LLM_MAX_RETRIES` | `2` | Máximo de retentativas automáticas por chamada ao Gemini |
 | `JOBS_DB_PATH` | `data/jobs.db` | Caminho do banco SQLite local |
 | `REPORTS_DIR` | `reports` | Pasta onde os dossiês Markdown são salvos |
 | `MAX_ITERATIONS` | `8` | Limite máximo de iterações do agente por pergunta |

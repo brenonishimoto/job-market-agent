@@ -93,7 +93,9 @@ job-market-agent/
 │   ├── config.py                           # Centralized .env configuration & Python logging setup
 │   ├── cli.py                              # Interactive terminal CLI with live step streaming & memory
 │   ├── data/
-│   │   └── ingest.py                       # CLI ingestion (--source sample | --source live via JobSpy)
+│   │   ├── ingest.py                       # CLI ingestion (--source sample | --source live via JobSpy)
+│   │   ├── search.py                       # Parameterized read-only job filtering & pagination service
+│   │   └── synonyms.py                     # Bilingual EN/PT-BR role synonym expansion (AI Engineer <-> Engenheiro de IA)
 │   ├── tools/
 │   │   ├── sql_tool.py                     # get_db_schema & run_sql_query (strict read-only + self-correction)
 │   │   ├── web_tool.py                     # Free web_search via ddgs with timeout & error handling
@@ -218,20 +220,33 @@ Optionally include **conservative LinkedIn batches** (internally capped at 15 re
 python -m src.data.ingest --source live --search-terms "AI Engineer" --results-indeed 25 --include-linkedin --results-linkedin 10
 ```
 
-### 4. Run the Interactive CLI
+### 4. Run the Interactive Rich CLI (Guided Search + AI Analyst Chat)
 
 ```bash
 python -m src.cli
 ```
 
-Interactive commands:
+At startup, the CLI provides a clean, distraction-free Rich terminal UI (detailed Python logs are saved to `logs/agent.log`; pass `--verbose` to also mirror logs to the console):
+
+1. **Select Data Mode:**
+   - **`[1] Sample mode`** — instantly loads the 40 curated local sample jobs into `data/jobs.db`.
+   - **`[2] Live mode`** — **requirements-first flow**: define your role, seniority (`Junior` strictly excludes `Intern`), work model, skills, and location first; the CLI automatically expands bilingual EN/PT-BR role synonyms (e.g. `AI Engineer` <-> `Engenheiro de IA`), fetches all matching live jobs via JobSpy (`fetch_all=True`), and opens your filtered paginated table immediately.
+2. **Choose Workflow:**
+   - **`[1] Guided Job Search`** — set your requirements first (keyword, seniority with **`Junior` strictly separated from `Intern`** and jobs without explicit seniority separated as **`Unspecified`**, work model, skills, location, minimum salary) and browse matching jobs in a clean Rich table with instant keyboard pagination (`n` next page, `p` previous page, `t` switch to the dedicated **Unspecified Seniority** tab, `<ID>` job details, `a` hand off to AI Analyst, `f` new filters, `c` switch to AI Chat).
+   - **`[2] AI Analyst Chat`** — open-ended multi-turn conversation with the LangGraph agent (`SQL + Web Search + Markdown Dossier`) and rendered Markdown output.
+
+You can also bypass the startup menu with `--mode sample` or `--mode live`.
+
+Interactive commands in Chat mode:
+- `/search` — open the guided requirements filter & paginated job browser
+- `/mode` — switch between Sample and Live datasets mid-session
 - `/new` — start a new session (`thread_id`) with fresh memory
 - `/help` — display sample prompts
 - `/exit` — quit the CLI
 
 Single-question (non-interactive) mode:
 ```bash
-python -m src.cli -q "Which tech stacks appear most often in AI Engineer roles in Brazil and what is the average salary range?"
+python -m src.cli --mode sample -q "Which tech stacks appear most often in AI Engineer roles in Brazil and what is the average salary range?"
 ```
 
 ---
@@ -293,6 +308,9 @@ Every push and pull request targeting `main` automatically runs on **Python 3.11
 |---|---|---|
 | `GOOGLE_API_KEY` | *(required)* | Google Gemini API key from Google AI Studio |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model ID used for planning, tool calling, and synthesis |
+| `GEMINI_THINKING_LEVEL` | `low` | Reasoning depth for Gemini 3+ (`low`, `medium`, `high`) |
+| `LLM_TIMEOUT` | `60` | HTTP timeout in seconds per Gemini API request |
+| `LLM_MAX_RETRIES` | `2` | Maximum automatic retry attempts per Gemini API request |
 | `JOBS_DB_PATH` | `data/jobs.db` | Local SQLite database path |
 | `REPORTS_DIR` | `reports` | Directory where Markdown dossiers are saved |
 | `MAX_ITERATIONS` | `8` | Maximum agent reasoning iterations per user turn |

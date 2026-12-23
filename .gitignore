@@ -34,6 +34,10 @@ data/*.sqlite3
 reports/*.md
 !reports/example_*.md
 
+# Runtime log files
+logs/
+*.log
+
 # IDE and OS files
 .vscode/
 .idea/

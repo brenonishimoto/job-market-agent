@@ -11,6 +11,9 @@ python-jobspy>=1.1.0
 # Web Search
 ddgs>=7.0.0
 
+# CLI & Formatting
+rich>=13.9.0
+
 # Validation & Quality
 pydantic>=2.9.0
 pytest>=8.3.0

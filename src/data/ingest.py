@@ -9,6 +9,7 @@ import sqlite3
 import time
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -97,27 +98,74 @@ def extract_skills_from_text(text: str) -> str:
 
 
 def infer_seniority(title: str, description: str = "") -> str:
-    """Infer seniority level from English or Portuguese job titles and descriptions."""
+    """Infer seniority level from English or Portuguese job titles and descriptions.
+
+    Internships/trainees are classified as 'Intern', explicit mid-level/pleno roles as
+    'Mid-level', and roles with no explicit seniority marker as 'Unspecified'.
+    """
     title_lower = title.lower()
     combined = f"{title} {description}".lower()
-    if any(k in title_lower for k in ("staff", "principal", "lead", "head", "especialista")):
+    if any(
+        k in title_lower
+        for k in (
+            "estágio",
+            "estagio",
+            "estagiário",
+            "estagiario",
+            "intern",
+            "internship",
+            "trainee",
+            "aprendiz",
+        )
+    ):
+        return "Intern"
+    if any(
+        k in title_lower
+        for k in (
+            "staff",
+            "principal",
+            "lead",
+            "head",
+            "especialista",
+            "gerente",
+            "superintendente",
+            "director",
+            "diretor",
+            "chief",
+        )
+    ):
         return "Staff/Lead"
-    if any(k in title_lower for k in ("senior", "sênior", "sr.", "sr ")):
+    if re.search(r"\b(senior|sênior|sr)\b", title_lower):
         return "Senior"
-    if any(k in title_lower for k in ("junior", "júnior", "jr.", "jr ", "estágio", "intern")):
+    if re.search(r"\b(junior|júnior|jr|entry[- ]level|associate)\b", title_lower):
         return "Junior"
-    if any(k in combined for k in ("pleno", "mid-level", "mid level")):
+    if re.search(r"\b(pleno|mid[- ]level|pl)\b", title_lower) or re.search(
+        r"\b(pleno|mid[- ]level)\b", combined
+    ):
         return "Mid-level"
-    return "Mid-level"
+    return "Unspecified"
 
 
-def infer_work_model(is_remote: bool, location: str = "", description: str = "") -> str:
-    """Infer work model (Remote, Hybrid, or On-site)."""
-    text = f"{location} {description}".lower()
-    if is_remote or "remoto" in text or "remote" in text or "home office" in text:
-        return "Remote"
-    if "híbrido" in text or "hibrido" in text or "hybrid" in text:
+def infer_work_model(
+    is_remote: bool,
+    location: str = "",
+    description: str = "",
+    title: str = "",
+) -> str:
+    """Infer work model (Remote, Hybrid, or On-site), prioritizing explicit title/location markers."""
+    header_text = f"{title} {location}".lower()
+    desc_lower = description.lower()
+
+    if any(k in header_text for k in ("presencial", "on-site", "onsite")):
+        return "On-site"
+    if any(k in header_text for k in ("híbrido", "hibrido", "hybrid")):
         return "Hybrid"
+    if is_remote or any(k in header_text for k in ("remoto", "remote", "home office")):
+        return "Remote"
+    if any(k in desc_lower for k in ("híbrido", "hibrido", "hybrid")):
+        return "Hybrid"
+    if any(k in desc_lower for k in ("100% remoto", "totalmente remoto", "fully remote", "home office")):
+        return "Remote"
     return "On-site"
 
 
@@ -269,13 +317,16 @@ def _normalize_jobspy_df(raw_df: pd.DataFrame, default_source: str) -> pd.DataFr
         if job_url.lower() == "nan":
             job_url = ""
 
+        work_model = infer_work_model(is_remote, location, description_summary, title=title)
+        effective_remote = 1 if work_model == "Remote" else 0
+
         records.append(
             {
                 "title": title,
                 "company": company,
                 "location": location,
-                "is_remote": int(is_remote),
-                "work_model": infer_work_model(is_remote, location, description_summary),
+                "is_remote": effective_remote,
+                "work_model": work_model,
                 "seniority": infer_seniority(title, description_summary),
                 "salary_min_brl": _normalize_monthly_brl(
                     row.get("min_amount"), row.get("currency"), row.get("interval")
@@ -294,17 +345,106 @@ def _normalize_jobspy_df(raw_df: pd.DataFrame, default_source: str) -> pd.DataFr
     return pd.DataFrame(records)
 
 
+def _scrape_indeed_paginated(
+    scrape_jobs_fn: Any,
+    search_term: str,
+    location: str,
+    results_wanted: int,
+    hours_old: int,
+    fetch_all: bool,
+    max_results_per_term: int,
+    is_remote: bool = False,
+) -> list[pd.DataFrame]:
+    """Scrape Indeed jobs with optional offset pagination to load all available listings."""
+    remote_kwargs: dict[str, Any] = {"is_remote": True} if is_remote else {}
+    if not fetch_all:
+        indeed_df = scrape_jobs_fn(
+            site_name=["indeed"],
+            search_term=search_term,
+            location=location,
+            results_wanted=results_wanted,
+            hours_old=hours_old,
+            country_indeed="Brazil",
+            **remote_kwargs,
+        )
+        normalized = _normalize_jobspy_df(indeed_df, default_source="indeed")
+        logger.info("Indeed returned %d valid jobs for '%s'", len(normalized), search_term)
+        return [normalized] if not normalized.empty else []
+
+    frames: list[pd.DataFrame] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    page_size = min(max(results_wanted, 50), 100)
+    offset = 0
+
+    while len(seen_keys) < max_results_per_term:
+        remaining = max_results_per_term - len(seen_keys)
+        batch_target = min(page_size, remaining)
+        logger.info(
+            "Scraping Indeed page for '%s' (offset=%d, batch=%d, is_remote=%s)...",
+            search_term,
+            offset,
+            batch_target,
+            is_remote,
+        )
+        raw_df = scrape_jobs_fn(
+            site_name=["indeed"],
+            search_term=search_term,
+            location=location,
+            results_wanted=batch_target,
+            offset=offset,
+            hours_old=hours_old,
+            country_indeed="Brazil",
+            **remote_kwargs,
+        )
+        normalized = _normalize_jobspy_df(raw_df, default_source="indeed")
+        if normalized.empty:
+            break
+
+        new_rows_mask = []
+        for _, row in normalized.iterrows():
+            key = (row["title"], row["company"], row["location"])
+            is_new = key not in seen_keys
+            if is_new:
+                seen_keys.add(key)
+            new_rows_mask.append(is_new)
+
+        unique_page = normalized[new_rows_mask]
+        if unique_page.empty:
+            logger.info("No new unique Indeed jobs at offset=%d for '%s'; stopping pagination.", offset, search_term)
+            break
+
+        frames.append(unique_page)
+        logger.info(
+            "Indeed page collected %d new jobs for '%s' (cumulative=%d)",
+            len(unique_page),
+            search_term,
+            len(seen_keys),
+        )
+
+        if len(normalized) < batch_target:
+            break
+
+        offset += len(normalized)
+        time.sleep(1.5)
+
+    return frames
+
+
 def ingest_from_live(
     search_terms: list[str],
     location: str = "Brazil",
     results_indeed: int = 25,
     include_linkedin: bool = False,
     results_linkedin: int = 10,
+    fetch_linkedin_descriptions: bool = False,
     hours_old: int = 336,
     db_path: Path | None = None,
     reset: bool = False,
+    fetch_all: bool = False,
+    max_results_per_term: int = 200,
+    is_remote: bool = False,
 ) -> int:
-    """Collect live job postings in Brazil via python-jobspy (Indeed primary + conservative LinkedIn)."""
+    """Collect live job postings in Brazil via python-jobspy (Indeed primary + optional LinkedIn)."""
     try:
         from jobspy import scrape_jobs
     except ImportError as exc:
@@ -314,57 +454,73 @@ def ingest_from_live(
 
     target_db = db_path or get_db_path()
     collected_frames: list[pd.DataFrame] = []
+    effective_hours = max(hours_old, 720) if fetch_all else hours_old
 
     for term in search_terms:
         clean_term = term.strip()
         if not clean_term:
             continue
 
-        # 1. Primary source: Indeed Brazil
-        logger.info("Scraping Indeed jobs for '%s' (%s)...", clean_term, location)
+        # 1. Primary source: Indeed Brazil (natively supports is_remote=True)
+        logger.info(
+            "Scraping Indeed jobs for '%s' (%s, fetch_all=%s, is_remote=%s)...",
+            clean_term,
+            location,
+            fetch_all,
+            is_remote,
+        )
         try:
-            indeed_df = scrape_jobs(
-                site_name=["indeed"],
+            indeed_frames = _scrape_indeed_paginated(
+                scrape_jobs_fn=scrape_jobs,
                 search_term=clean_term,
                 location=location,
                 results_wanted=results_indeed,
-                hours_old=hours_old,
-                country_indeed="Brazil",
+                hours_old=effective_hours,
+                fetch_all=fetch_all,
+                max_results_per_term=max_results_per_term,
+                is_remote=is_remote,
             )
-            normalized = _normalize_jobspy_df(indeed_df, default_source="indeed")
-            logger.info("Indeed returned %d valid jobs for '%s'", len(normalized), clean_term)
-            if not normalized.empty:
-                collected_frames.append(normalized)
+            collected_frames.extend(indeed_frames)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Failed to scrape Indeed for '%s': %s", clean_term, exc)
 
-        # 2. Optional conservative LinkedIn batch (capped size + polite sleep to avoid HTTP 429)
+        # 2. Optional LinkedIn batch
+        # Note: python-jobspy ignores `is_remote` on LinkedIn, so we never pass it nor
+        # blindly relabel LinkedIn results as Remote; instead we qualify the search term
+        # with 'Remote' and keep only genuinely Remote listings when is_remote=True.
         if include_linkedin:
-            safe_batch = min(results_linkedin, 15)
+            safe_batch = min(results_linkedin, 50 if fetch_all and not fetch_linkedin_descriptions else 15)
+            linkedin_term = clean_term
+            if is_remote and "remote" not in clean_term.lower() and "remoto" not in clean_term.lower():
+                linkedin_term = f"{clean_term} Remote"
+
             logger.info(
-                "Scraping conservative LinkedIn batch (%d jobs) for '%s'...",
+                "Scraping LinkedIn batch (%d jobs, fetch_description=%s) for '%s'...",
                 safe_batch,
-                clean_term,
+                fetch_linkedin_descriptions,
+                linkedin_term,
             )
             try:
                 linkedin_df = scrape_jobs(
                     site_name=["linkedin"],
-                    search_term=clean_term,
+                    search_term=linkedin_term,
                     location=location,
                     results_wanted=safe_batch,
-                    hours_old=hours_old,
-                    linkedin_fetch_description=True,
+                    hours_old=effective_hours,
+                    fetch_description=fetch_linkedin_descriptions,
                 )
                 normalized = _normalize_jobspy_df(linkedin_df, default_source="linkedin")
+                if is_remote and not normalized.empty:
+                    normalized = normalized[normalized["work_model"] == "Remote"]
                 logger.info(
-                    "LinkedIn returned %d valid jobs for '%s'", len(normalized), clean_term
+                    "LinkedIn returned %d valid jobs for '%s'", len(normalized), linkedin_term
                 )
                 if not normalized.empty:
                     collected_frames.append(normalized)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to scrape LinkedIn for '%s': %s", clean_term, exc)
+                logger.warning("Failed to scrape LinkedIn for '%s': %s", linkedin_term, exc)
 
-            # Polite delay to reduce rate-limiting risk
+            # Polite delay to reduce HTTP 429 rate-limiting risk
             time.sleep(3)
 
     if not collected_frames:
@@ -440,7 +596,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--results-linkedin",
         type=int,
         default=10,
-        help="Maximum jobs per search term on LinkedIn (internally capped at 15).",
+        help="Maximum jobs per search term on LinkedIn (internally capped to reduce HTTP 429).",
+    )
+    parser.add_argument(
+        "--fetch-linkedin-descriptions",
+        action="store_true",
+        help="Fetch full LinkedIn descriptions per job (higher HTTP 429 rate-limit risk).",
+    )
+    parser.add_argument(
+        "--fetch-all",
+        action="store_true",
+        help="Paginate live scraping to load all available jobs up to --max-results-per-term.",
+    )
+    parser.add_argument(
+        "--max-results-per-term",
+        type=int,
+        default=200,
+        help="Maximum jobs collected per search term when --fetch-all is enabled.",
+    )
+    parser.add_argument(
+        "--remote-only",
+        action="store_true",
+        help="Filter live job-board scraping to remote positions only (is_remote=True).",
     )
     parser.add_argument(
         "--hours-old",
@@ -470,9 +647,13 @@ def main() -> None:
             results_indeed=args.results_indeed,
             include_linkedin=args.include_linkedin,
             results_linkedin=args.results_linkedin,
+            fetch_linkedin_descriptions=args.fetch_linkedin_descriptions,
             hours_old=args.hours_old,
             db_path=args.db_path,
             reset=args.reset,
+            fetch_all=args.fetch_all,
+            max_results_per_term=args.max_results_per_term,
+            is_remote=args.remote_only,
         )
 
     print(f"Ingestion ({args.source}) completed with {count} record(s) processed.")
