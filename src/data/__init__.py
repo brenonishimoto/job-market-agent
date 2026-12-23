@@ -1,1 +1,1 @@
-"""Módulo de ingestão e preparação da base local de vagas."""
+"""Data ingestion and local SQLite database preparation module."""

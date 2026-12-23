@@ -1,4 +1,4 @@
-"""Ferramenta segura de salvamento de relatórios Markdown com proteção contra path traversal."""
+"""Safe Markdown report persistence tool with path traversal protection."""
 
 from __future__ import annotations
 
@@ -25,38 +25,34 @@ WINDOWS_RESERVED_NAMES = {
 
 
 def sanitize_report_filename(filename: str) -> str:
-    """Valida e sanitiza o nome do relatório Markdown, bloqueando path traversal.
+    """Validate and sanitize a Markdown report filename, blocking path traversal.
 
-    Regras de segurança:
-    - Bloqueia bytes nulos, '..' e separadores de caminho ('/', '\\') ou prefixos de drive (':').
-    - Normaliza acentos e converte caracteres fora de [a-z0-9_-] para '_'.
-    - Garante extensão '.md' e bloqueia nomes reservados do sistema operacional.
+    Security rules:
+    - Reject null bytes, '..', directory separators ('/', '\\'), and drive prefixes (':').
+    - Normalize Unicode accents and replace characters outside [a-z0-9_-] with '_'.
+    - Enforce the '.md' extension and block OS-reserved filenames.
     """
     if not filename or not filename.strip():
-        raise ValueError("O nome do arquivo não pode ser vazio.")
+        raise ValueError("Filename cannot be empty.")
 
     raw = filename.strip()
 
     if "\x00" in raw:
-        raise ValueError("Nome de arquivo inválido: contém byte nulo.")
+        raise ValueError("Invalid filename: null byte detected.")
 
     if ".." in raw or "/" in raw or "\\" in raw or ":" in raw:
         raise ValueError(
-            "Nome de arquivo inválido: separadores de diretório e tentativas de path traversal não são permitidos."
+            "Invalid filename: directory separators and path traversal attempts are not allowed."
         )
 
-    # Remove extensão .md temporariamente para sanitizar o stem
     stem = raw[:-3] if raw.lower().endswith(".md") else raw
 
-    # Remove acentos (NFKD -> ASCII) e converte para slug seguro
     normalized = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", normalized).strip("_-").lower()
     slug = re.sub(r"_+", "_", slug)[:100]
 
     if not slug or slug in WINDOWS_RESERVED_NAMES:
-        raise ValueError(
-            f"Nome de arquivo inválido após sanitização: '{filename}'."
-        )
+        raise ValueError(f"Invalid filename after sanitization: '{filename}'.")
 
     return f"{slug}.md"
 
@@ -66,52 +62,51 @@ def write_markdown_report(
     content: str,
     reports_dir: Path | None = None,
 ) -> str:
-    """Salva um relatório Markdown de forma segura dentro do diretório reports/."""
+    """Safely save a Markdown report inside the reports/ directory."""
     if not content or not content.strip():
-        return "FILE_ERROR: O conteúdo do relatório Markdown não pode ser vazio."
+        return "FILE_ERROR: Markdown report content cannot be empty."
 
     base_dir = (reports_dir or get_reports_dir()).resolve()
-    logger.info("Ferramenta save_markdown_report chamada | filename=%r", filename)
+    logger.info("Tool save_markdown_report invoked | filename=%r", filename)
 
     try:
         safe_name = sanitize_report_filename(filename)
     except ValueError as exc:
-        logger.warning("Nome de arquivo rejeitado em save_markdown_report: %s", exc)
+        logger.warning("Filename rejected in save_markdown_report: %s", exc)
         return f"FILE_SECURITY_ERROR: {exc}"
 
     base_dir.mkdir(parents=True, exist_ok=True)
     target_path = (base_dir / safe_name).resolve()
 
-    # Defesa em profundidade: garante que o caminho final permanece dentro de reports/
     if target_path.parent != base_dir or not target_path.is_relative_to(base_dir):
-        logger.error("Bloqueio de segurança: tentativa de escrita fora de %s", base_dir)
-        return "FILE_SECURITY_ERROR: Tentativa de escrita fora do diretório permitido."
+        logger.error("Security block: attempted write outside %s", base_dir)
+        return "FILE_SECURITY_ERROR: Attempted write outside the allowed reports directory."
 
     target_path.write_text(content.strip() + "\n", encoding="utf-8")
-    logger.info("Relatório Markdown salvo com sucesso em %s", target_path)
-    return f"Relatório salvo com sucesso em: {target_path}"
+    logger.info("Markdown report saved successfully to %s", target_path)
+    return f"Report saved successfully to: {target_path}"
 
 
 class SaveMarkdownReportInput(BaseModel):
-    """Schema de entrada da ferramenta save_markdown_report."""
+    """Input schema for the save_markdown_report tool."""
 
     filename: str = Field(
         description=(
-            "Nome do arquivo Markdown sem caminho de pasta (ex.: 'dossie_ai_engineer_brasil.md'). "
-            "Caracteres especiais são sanitizados automaticamente."
+            "Markdown filename without directory paths (e.g. 'ai_engineer_brazil_dossier.md'). "
+            "Special characters are sanitized automatically."
         )
     )
     content: str = Field(
-        description="Conteúdo completo do dossiê/relatório em formato Markdown."
+        description="Complete dossier/report content formatted in Markdown."
     )
 
 
 def create_file_tool(reports_dir: Path | None = None) -> BaseTool:
-    """Cria a ferramenta save_markdown_report vinculada a um diretório específico."""
+    """Create the save_markdown_report tool bound to a specific directory."""
 
     @tool("save_markdown_report", args_schema=SaveMarkdownReportInput)
     def _save_markdown_report(filename: str, content: str) -> str:
-        """Salva um dossiê ou relatório estruturado em Markdown no diretório seguro reports/."""
+        """Save a structured Markdown dossier or report into the safe reports/ directory."""
         return write_markdown_report(filename=filename, content=content, reports_dir=reports_dir)
 
     return _save_markdown_report

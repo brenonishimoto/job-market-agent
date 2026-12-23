@@ -1,4 +1,4 @@
-"""Ferramentas seguras de SQL, busca web e persistência de relatórios."""
+"""Safe SQL, web search, and Markdown report persistence tools."""
 
 from src.tools.file_tool import (
     create_file_tool,

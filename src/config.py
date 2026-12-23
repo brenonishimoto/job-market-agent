@@ -1,4 +1,4 @@
-"""Configurações centralizadas e setup de logging do job-market-agent."""
+"""Centralized configuration and logging setup for job-market-agent."""
 
 from __future__ import annotations
 
@@ -14,31 +14,31 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 
 def get_project_root() -> Path:
-    """Retorna o diretório raiz do projeto."""
+    """Return the project root directory."""
     return PROJECT_ROOT
 
 
 def get_db_path() -> Path:
-    """Retorna o caminho resolvido do banco SQLite configurado."""
+    """Return the resolved path for the configured SQLite database."""
     raw = os.getenv("JOBS_DB_PATH", "data/jobs.db")
     path = Path(raw)
     return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
 
 
 def get_reports_dir() -> Path:
-    """Retorna o diretório resolvido onde relatórios Markdown são salvos."""
+    """Return the resolved directory where Markdown reports are saved."""
     raw = os.getenv("REPORTS_DIR", "reports")
     path = Path(raw)
     return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
 
 
 def get_gemini_model() -> str:
-    """Retorna o nome do modelo Gemini configurado."""
+    """Return the configured Gemini model name."""
     return os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 
 def get_int_env(name: str, default: int, minimum: int = 1) -> int:
-    """Lê uma variável de ambiente inteira com fallback seguro."""
+    """Read an integer environment variable with a safe fallback."""
     raw = os.getenv(name)
     if raw is None:
         return default
@@ -50,27 +50,27 @@ def get_int_env(name: str, default: int, minimum: int = 1) -> int:
 
 
 def get_max_iterations() -> int:
-    """Retorna o limite máximo de iterações do grafo."""
+    """Return the maximum number of agent iterations allowed per turn."""
     return get_int_env("MAX_ITERATIONS", default=8, minimum=1)
 
 
 def get_max_sql_retries() -> int:
-    """Retorna o limite máximo de tentativas consecutivas de SQL com erro."""
+    """Return the maximum number of consecutive SQL error retries allowed."""
     return get_int_env("MAX_SQL_RETRIES", default=3, minimum=1)
 
 
 def get_sql_max_rows() -> int:
-    """Retorna o número máximo de linhas retornadas por query SQL."""
+    """Return the maximum number of rows returned per SQL query."""
     return get_int_env("SQL_MAX_ROWS", default=50, minimum=1)
 
 
 def get_web_search_timeout() -> int:
-    """Retorna o timeout (segundos) para chamadas de busca web."""
+    """Return the timeout (in seconds) for web search requests."""
     return get_int_env("WEB_SEARCH_TIMEOUT", default=15, minimum=3)
 
 
 def configure_logging(level: str | None = None) -> logging.Logger:
-    """Configura o logging padrão da aplicação."""
+    """Configure standard Python logging for the application."""
     resolved_level_name = (level or os.getenv("LOG_LEVEL", "INFO")).upper()
     resolved_level = getattr(logging, resolved_level_name, logging.INFO)
 

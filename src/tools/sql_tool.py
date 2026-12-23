@@ -1,4 +1,4 @@
-"""Ferramentas SQL seguras (estritamente read-only) com suporte a auto-correção."""
+"""Secure read-only SQL tools with explicit SQLite error feedback for self-correction."""
 
 from __future__ import annotations
 
@@ -48,63 +48,59 @@ _FORBIDDEN_PATTERN = re.compile(
 
 
 def _strip_sql_comments_and_literals(query: str) -> str:
-    """Remove comentários SQL e substitui literais de string para inspeção segura de tokens."""
-    # Remove blocos /* ... */ e comentários de linha -- ...
+    """Strip SQL comments and replace string literals for safe keyword inspection."""
     without_comments = re.sub(r"/\*.*?\*/", " ", query, flags=re.DOTALL)
     without_comments = re.sub(r"--[^\n]*", " ", without_comments)
-    # Substitui literais entre aspas simples ('...') para evitar falsos positivos em valores de filtro
     sanitized = re.sub(r"'(?:''|[^'])*'", "''", without_comments)
     return sanitized.strip()
 
 
 def validate_readonly_sql(query: str) -> str:
-    """Valida que a query SQL é estritamente read-only (apenas um único SELECT ou WITH).
+    """Validate that a SQL query is strictly read-only (single SELECT or WITH statement).
 
     Raises:
-        ValueError: Se a query for vazia, contiver múltiplas instruções, não iniciar com
-            SELECT/WITH ou contiver comandos destrutivos/não permitidos.
+        ValueError: If the query is empty, contains multiple statements, does not start with
+            SELECT/WITH, or contains forbidden/destructive keywords.
     """
     if not query or not query.strip():
-        raise ValueError("A query SQL não pode ser vazia.")
+        raise ValueError("SQL query cannot be empty.")
 
     cleaned = query.strip()
-    # Permite um único ponto e vírgula opcional no final
     if cleaned.endswith(";"):
         cleaned = cleaned[:-1].strip()
 
     if not cleaned:
-        raise ValueError("A query SQL não pode conter apenas ';'.")
+        raise ValueError("SQL query cannot contain only ';'.")
 
     inspectable = _strip_sql_comments_and_literals(cleaned)
     if not inspectable:
-        raise ValueError("A query SQL não contém instruções executáveis.")
+        raise ValueError("SQL query does not contain executable statements.")
 
-    # Bloqueia múltiplas instruções (stacked queries)
     if ";" in inspectable:
-        raise ValueError("Múltiplas instruções SQL não são permitidas.")
+        raise ValueError("Multiple SQL statements are not allowed.")
 
     first_token_match = re.match(r"^([A-Za-z_]+)\b", inspectable)
     first_token = first_token_match.group(1).upper() if first_token_match else ""
     if first_token not in {"SELECT", "WITH"}:
         raise ValueError(
-            f"Apenas consultas SELECT ou WITH são permitidas (encontrado: '{first_token or 'desconhecido'}')."
+            f"Only SELECT or WITH queries are allowed (found: '{first_token or 'unknown'}')."
         )
 
     forbidden_match = _FORBIDDEN_PATTERN.search(inspectable)
     if forbidden_match:
         keyword = forbidden_match.group(1).upper()
-        raise ValueError(f"Comando SQL proibido detectado em modo read-only: {keyword}.")
+        raise ValueError(f"Forbidden SQL keyword detected in read-only mode: {keyword}.")
 
     return cleaned
 
 
 def _open_readonly_connection(db_path: Path) -> sqlite3.Connection:
-    """Abre conexão SQLite em modo estritamente read-only com defesa em profundidade."""
+    """Open a SQLite connection in strict read-only mode with defense in depth."""
     resolved = db_path.resolve()
     if not resolved.exists():
         raise FileNotFoundError(
-            f"Banco de dados não encontrado em '{resolved}'. "
-            "Execute 'python -m src.data.ingest --source sample' primeiro."
+            f"SQLite database not found at '{resolved}'. "
+            "Run 'python -m src.data.ingest --source sample' first."
         )
     uri = f"file:{resolved.as_posix()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=5.0)
@@ -114,9 +110,9 @@ def _open_readonly_connection(db_path: Path) -> sqlite3.Connection:
 
 
 def fetch_db_schema(db_path: Path | None = None) -> str:
-    """Inspeciona schema, colunas, contagem total e amostra das tabelas do banco SQLite."""
+    """Inspect table DDL, columns, row counts, and sample rows from the SQLite database."""
     target_db = db_path or get_db_path()
-    logger.info("Ferramenta get_db_schema chamada para %s", target_db)
+    logger.info("Tool get_db_schema invoked for %s", target_db)
 
     try:
         with _open_readonly_connection(target_db) as conn:
@@ -152,7 +148,7 @@ def fetch_db_schema(db_path: Path | None = None) -> str:
                 indent=2,
             )
     except Exception as exc:  # noqa: BLE001
-        logger.error("Erro ao inspecionar schema SQLite: %s", exc)
+        logger.error("Failed to inspect SQLite schema: %s", exc)
         return f"{SQL_EXECUTION_ERROR_PREFIX} {exc}"
 
 
@@ -161,15 +157,15 @@ def execute_readonly_sql(
     db_path: Path | None = None,
     max_rows: int | None = None,
 ) -> str:
-    """Executa uma consulta SELECT/WITH validada em modo read-only com limite de linhas."""
+    """Execute a validated read-only SELECT/WITH query with row-count capping."""
     target_db = db_path or get_db_path()
     row_limit = max_rows if max_rows is not None else get_sql_max_rows()
-    logger.info("Ferramenta run_sql_query chamada | query=%s", " ".join(query.split()))
+    logger.info("Tool run_sql_query invoked | query=%s", " ".join(query.split()))
 
     try:
         validated_query = validate_readonly_sql(query)
     except ValueError as exc:
-        logger.warning("Query SQL bloqueada pela validação read-only: %s", exc)
+        logger.warning("SQL query blocked by read-only validation: %s", exc)
         return f"{SQL_VALIDATION_ERROR_PREFIX} {exc}"
 
     try:
@@ -181,7 +177,7 @@ def execute_readonly_sql(
             rows = [dict(zip(col_names, row, strict=False)) for row in fetched[:row_limit]]
 
         logger.info(
-            "Query SQL executada com sucesso | rows=%d | truncated=%s",
+            "SQL query executed successfully | rows=%d | truncated=%s",
             len(rows),
             truncated,
         )
@@ -197,23 +193,23 @@ def execute_readonly_sql(
             indent=2,
         )
     except sqlite3.Error as exc:
-        logger.warning("Erro SQLite retornado para auto-correção do agente: %s", exc)
+        logger.warning("SQLite error returned for agent self-correction: %s", exc)
         return (
             f"{SQL_EXECUTION_ERROR_PREFIX} {exc}. "
-            "Verifique os nomes de tabelas e colunas com get_db_schema e corrija a query."
+            "Check table and column names with get_db_schema and fix the query."
         )
     except FileNotFoundError as exc:
-        logger.error("Banco SQLite ausente: %s", exc)
+        logger.error("SQLite database missing: %s", exc)
         return f"{SQL_EXECUTION_ERROR_PREFIX} {exc}"
 
 
 class RunSqlInput(BaseModel):
-    """Schema de entrada da ferramenta run_sql_query."""
+    """Input schema for the run_sql_query tool."""
 
     query: str = Field(
         description=(
-            "Consulta SQL read-only (apenas SELECT ou WITH) compatível com SQLite "
-            "para consultar a tabela de vagas."
+            "Strictly read-only SQLite query (SELECT or WITH only) "
+            "to analyze the local jobs table."
         )
     )
 
@@ -222,16 +218,16 @@ def create_sql_tools(
     db_path: Path | None = None,
     max_rows: int | None = None,
 ) -> list[BaseTool]:
-    """Cria as ferramentas LangChain de SQL vinculadas a um banco e limite específicos."""
+    """Create LangChain SQL tools bound to a specific database path and row limit."""
 
     @tool("get_db_schema")
     def _get_db_schema() -> str:
-        """Retorna o schema completo do banco SQLite (tabelas, colunas, contagem e amostra de 3 linhas)."""
+        """Return the SQLite database schema (tables, columns, row count, and 3 sample rows)."""
         return fetch_db_schema(db_path=db_path)
 
     @tool("run_sql_query", args_schema=RunSqlInput)
     def _run_sql_query(query: str) -> str:
-        """Executa uma consulta SQL estritamente read-only (SELECT/WITH) no banco de vagas SQLite."""
+        """Execute a strictly read-only SQL query (SELECT/WITH) against the jobs SQLite database."""
         return execute_readonly_sql(query=query, db_path=db_path, max_rows=max_rows)
 
     return [_get_db_schema, _run_sql_query]

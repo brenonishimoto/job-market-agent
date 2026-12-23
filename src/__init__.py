@@ -1,1 +1,1 @@
-"""Pacote principal do job-market-agent."""
+"""Main package for job-market-agent."""

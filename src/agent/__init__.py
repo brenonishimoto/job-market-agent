@@ -1,4 +1,4 @@
-"""Módulo do agente LangGraph (estado, construção do grafo e utilitários)."""
+"""LangGraph agent module (state definition, graph builder, and utilities)."""
 
 from src.agent.graph import (
     build_agent_graph,

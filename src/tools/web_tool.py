@@ -1,4 +1,4 @@
-"""Ferramenta de busca web gratuita via ddgs com tratamento de timeout e erros."""
+"""Free web search tool powered by ddgs with timeout and error handling."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 def _get_ddgs_class() -> Any:
-    """Importa DDGS do pacote ddgs (ou fallback legado duckduckgo_search)."""
+    """Import DDGS from ddgs (falling back to legacy duckduckgo_search if needed)."""
     try:
         from ddgs import DDGS
 
@@ -27,17 +27,17 @@ def _get_ddgs_class() -> Any:
 
 
 class WebSearchInput(BaseModel):
-    """Schema de entrada da ferramenta web_search."""
+    """Input schema for the web_search tool."""
 
     query: str = Field(
         min_length=2,
-        description="Consulta de busca na web (ex.: 'Nubank AI investimento 2026').",
+        description="Web search query (e.g. 'Nubank AI product launch funding 2026').",
     )
     max_results: int = Field(
         default=5,
         ge=1,
         le=10,
-        description="Número máximo de resultados desejados (entre 1 e 10).",
+        description="Maximum number of search results to return (1 to 10).",
     )
 
 
@@ -46,15 +46,15 @@ def execute_web_search(
     max_results: int = 5,
     timeout: int | None = None,
 ) -> str:
-    """Executa busca web retornando título, snippet e URL em JSON padronizado."""
+    """Run a web search and return normalized title, snippet, and URL entries as JSON."""
     clean_query = query.strip()
     if not clean_query:
-        return json.dumps({"error": "A consulta de busca web não pode ser vazia.", "results": []})
+        return json.dumps({"error": "Web search query cannot be empty.", "results": []})
 
     effective_timeout = timeout if timeout is not None else get_web_search_timeout()
     safe_max_results = max(1, min(max_results, 10))
     logger.info(
-        "Ferramenta web_search chamada | query=%r | max_results=%d",
+        "Tool web_search invoked | query=%r | max_results=%d",
         clean_query,
         safe_max_results,
     )
@@ -74,28 +74,28 @@ def execute_web_search(
                 }
             )
 
-        logger.info("Busca web concluída | query=%r | results=%d", clean_query, len(formatted))
+        logger.info("Web search completed | query=%r | results=%d", clean_query, len(formatted))
         return json.dumps(
             {"query": clean_query, "count": len(formatted), "results": formatted},
             ensure_ascii=False,
             indent=2,
         )
     except TimeoutError as exc:
-        logger.warning("Timeout na busca web para %r: %s", clean_query, exc)
+        logger.warning("Web search timed out for %r: %s", clean_query, exc)
         return json.dumps(
             {
                 "query": clean_query,
-                "error": f"Timeout ao buscar na web ({effective_timeout}s): {exc}",
+                "error": f"Web search timeout ({effective_timeout}s): {exc}",
                 "results": [],
             },
             ensure_ascii=False,
         )
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Erro na busca web para %r: %s", clean_query, exc)
+        logger.warning("Web search failed for %r: %s", clean_query, exc)
         return json.dumps(
             {
                 "query": clean_query,
-                "error": f"Falha na busca web: {exc}",
+                "error": f"Web search error: {exc}",
                 "results": [],
             },
             ensure_ascii=False,
@@ -104,5 +104,5 @@ def execute_web_search(
 
 @tool("web_search", args_schema=WebSearchInput)
 def web_search(query: str, max_results: int = 5) -> str:
-    """Busca informações atualizadas na web (lançamentos, investimentos, notícias) retornando título, snippet e URL."""
+    """Search the web for recent company news, product launches, and funding, returning title, snippet, and URL."""
     return execute_web_search(query=query, max_results=max_results)

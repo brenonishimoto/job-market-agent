@@ -1,4 +1,4 @@
-"""Script CLI para popular data/jobs.db a partir de CSV de amostra ou coleta ao vivo."""
+"""CLI script to populate data/jobs.db from the sample CSV or live scraping."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ KNOWN_SKILLS: list[tuple[str, str]] = [
 
 
 def extract_skills_from_text(text: str) -> str:
-    """Extrai stacks técnicas conhecidas de títulos e descrições de vagas."""
+    """Extract known tech stack keywords from job titles and descriptions."""
     if not text:
         return ""
     found = [
@@ -97,31 +97,32 @@ def extract_skills_from_text(text: str) -> str:
 
 
 def infer_seniority(title: str, description: str = "") -> str:
-    """Infere o nível de senioridade a partir do título e descrição."""
+    """Infer seniority level from English or Portuguese job titles and descriptions."""
+    title_lower = title.lower()
     combined = f"{title} {description}".lower()
-    if any(k in title.lower() for k in ("staff", "principal", "lead", "head", "especialista")):
+    if any(k in title_lower for k in ("staff", "principal", "lead", "head", "especialista")):
         return "Staff/Lead"
-    if any(k in title.lower() for k in ("senior", "sênior", "sr.", "sr ")):
-        return "Sênior"
-    if any(k in title.lower() for k in ("junior", "júnior", "jr.", "jr ", "estágio", "intern")):
-        return "Júnior"
+    if any(k in title_lower for k in ("senior", "sênior", "sr.", "sr ")):
+        return "Senior"
+    if any(k in title_lower for k in ("junior", "júnior", "jr.", "jr ", "estágio", "intern")):
+        return "Junior"
     if any(k in combined for k in ("pleno", "mid-level", "mid level")):
-        return "Pleno"
-    return "Pleno"
+        return "Mid-level"
+    return "Mid-level"
 
 
 def infer_work_model(is_remote: bool, location: str = "", description: str = "") -> str:
-    """Infere o modelo de trabalho (Remoto, Híbrido ou Presencial)."""
+    """Infer work model (Remote, Hybrid, or On-site)."""
     text = f"{location} {description}".lower()
     if is_remote or "remoto" in text or "remote" in text or "home office" in text:
-        return "Remoto"
+        return "Remote"
     if "híbrido" in text or "hibrido" in text or "hybrid" in text:
-        return "Híbrido"
-    return "Presencial"
+        return "Hybrid"
+    return "On-site"
 
 
 def _normalize_monthly_brl(amount: object, currency: object, interval: object) -> float | None:
-    """Normaliza salários em BRL para base mensal quando possível."""
+    """Normalize BRL salaries to a monthly basis when available."""
     if pd.isna(amount):
         return None
     try:
@@ -144,7 +145,7 @@ def _normalize_monthly_brl(amount: object, currency: object, interval: object) -
 
 
 def init_db(db_path: Path, reset: bool = False) -> sqlite3.Connection:
-    """Inicializa o banco SQLite e garante o schema da tabela jobs."""
+    """Initialize the SQLite database and ensure the jobs table schema exists."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     if reset:
@@ -155,7 +156,7 @@ def init_db(db_path: Path, reset: bool = False) -> sqlite3.Connection:
 
 
 def insert_jobs_dataframe(conn: sqlite3.Connection, df: pd.DataFrame) -> int:
-    """Insere ou atualiza vagas normalizadas na tabela jobs."""
+    """Insert or update normalized job rows into the jobs table."""
     if df.empty:
         return 0
 
@@ -166,7 +167,7 @@ def insert_jobs_dataframe(conn: sqlite3.Connection, df: pd.DataFrame) -> int:
         if not title or not company:
             continue
 
-        location = str(row.get("location") or "Brasil").strip()
+        location = str(row.get("location") or "Brazil").strip()
         is_remote = int(bool(row.get("is_remote", False)))
         work_model = str(row.get("work_model") or infer_work_model(bool(is_remote), location)).strip()
         seniority = str(row.get("seniority") or infer_seniority(title)).strip()
@@ -220,24 +221,24 @@ def ingest_from_sample(
     db_path: Path | None = None,
     reset: bool = True,
 ) -> int:
-    """Popula data/jobs.db a partir do CSV de amostra versionado."""
+    """Populate data/jobs.db from the versioned sample CSV dataset."""
     target_db = db_path or get_db_path()
     if not csv_path.exists():
-        raise FileNotFoundError(f"Arquivo de amostra não encontrado: {csv_path}")
+        raise FileNotFoundError(f"Sample CSV file not found: {csv_path}")
 
-    logger.info("Carregando vagas de amostra de %s", csv_path)
+    logger.info("Loading sample jobs from %s", csv_path)
     df = pd.read_csv(csv_path)
 
     with init_db(target_db, reset=reset) as conn:
         inserted = insert_jobs_dataframe(conn, df)
         total = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
 
-    logger.info("Ingestão de amostra concluída: %d inseridas (%d total em %s)", inserted, total, target_db)
+    logger.info("Sample ingestion completed: %d inserted (%d total in %s)", inserted, total, target_db)
     return inserted
 
 
 def _normalize_jobspy_df(raw_df: pd.DataFrame, default_source: str) -> pd.DataFrame:
-    """Converte o DataFrame bruto do python-jobspy para o schema da tabela jobs."""
+    """Convert raw python-jobspy DataFrame output into the jobs table schema."""
     if raw_df is None or raw_df.empty:
         return pd.DataFrame()
 
@@ -248,9 +249,9 @@ def _normalize_jobspy_df(raw_df: pd.DataFrame, default_source: str) -> pd.DataFr
         if not title or not company or title.lower() == "nan" or company.lower() == "nan":
             continue
 
-        location = str(row.get("location") or "Brasil").strip()
+        location = str(row.get("location") or "Brazil").strip()
         if location.lower() == "nan":
-            location = "Brasil"
+            location = "Brazil"
 
         is_remote = bool(row.get("is_remote")) if not pd.isna(row.get("is_remote")) else False
         description = str(row.get("description") or "").strip()
@@ -303,12 +304,12 @@ def ingest_from_live(
     db_path: Path | None = None,
     reset: bool = False,
 ) -> int:
-    """Coleta vagas reais no Brasil via python-jobspy (Indeed principal + LinkedIn conservador)."""
+    """Collect live job postings in Brazil via python-jobspy (Indeed primary + conservative LinkedIn)."""
     try:
         from jobspy import scrape_jobs
     except ImportError as exc:
         raise RuntimeError(
-            "Dependência 'python-jobspy' não instalada. Instale com: pip install python-jobspy"
+            "Missing dependency 'python-jobspy'. Install it with: pip install python-jobspy"
         ) from exc
 
     target_db = db_path or get_db_path()
@@ -319,8 +320,8 @@ def ingest_from_live(
         if not clean_term:
             continue
 
-        # 1. Fonte principal: Indeed Brasil
-        logger.info("Coletando vagas no Indeed para '%s' (%s)...", clean_term, location)
+        # 1. Primary source: Indeed Brazil
+        logger.info("Scraping Indeed jobs for '%s' (%s)...", clean_term, location)
         try:
             indeed_df = scrape_jobs(
                 site_name=["indeed"],
@@ -331,17 +332,17 @@ def ingest_from_live(
                 country_indeed="Brazil",
             )
             normalized = _normalize_jobspy_df(indeed_df, default_source="indeed")
-            logger.info("Indeed retornou %d vagas válidas para '%s'", len(normalized), clean_term)
+            logger.info("Indeed returned %d valid jobs for '%s'", len(normalized), clean_term)
             if not normalized.empty:
                 collected_frames.append(normalized)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Falha ao coletar no Indeed para '%s': %s", clean_term, exc)
+            logger.warning("Failed to scrape Indeed for '%s': %s", clean_term, exc)
 
-        # 2. Fonte complementar conservadora: LinkedIn (lotes pequenos + pausa anti rate-limit)
+        # 2. Optional conservative LinkedIn batch (capped size + polite sleep to avoid HTTP 429)
         if include_linkedin:
             safe_batch = min(results_linkedin, 15)
             logger.info(
-                "Coletando lote conservador no LinkedIn (%d vagas) para '%s'...",
+                "Scraping conservative LinkedIn batch (%d jobs) for '%s'...",
                 safe_batch,
                 clean_term,
             )
@@ -356,18 +357,18 @@ def ingest_from_live(
                 )
                 normalized = _normalize_jobspy_df(linkedin_df, default_source="linkedin")
                 logger.info(
-                    "LinkedIn retornou %d vagas válidas para '%s'", len(normalized), clean_term
+                    "LinkedIn returned %d valid jobs for '%s'", len(normalized), clean_term
                 )
                 if not normalized.empty:
                     collected_frames.append(normalized)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Falha ao coletar no LinkedIn para '%s': %s", clean_term, exc)
+                logger.warning("Failed to scrape LinkedIn for '%s': %s", clean_term, exc)
 
-            # Pausa educada para reduzir risco de rate limit (HTTP 429)
+            # Polite delay to reduce rate-limiting risk
             time.sleep(3)
 
     if not collected_frames:
-        logger.warning("Nenhuma vaga coletada no modo live.")
+        logger.warning("No jobs were collected in live mode.")
         return 0
 
     merged_df = pd.concat(collected_frames, ignore_index=True)
@@ -375,83 +376,83 @@ def ingest_from_live(
         inserted = insert_jobs_dataframe(conn, merged_df)
         total = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
 
-    logger.info("Ingestão live concluída: %d processadas (%d total em %s)", inserted, total, target_db)
+    logger.info("Live ingestion completed: %d processed (%d total in %s)", inserted, total, target_db)
     return inserted
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Cria o parser de argumentos CLI do script de ingestão."""
+    """Create the CLI argument parser for the ingestion script."""
     parser = argparse.ArgumentParser(
-        description="Popula o banco SQLite local (data/jobs.db) com vagas de tecnologia no Brasil."
+        description="Populate the local SQLite database (data/jobs.db) with tech job postings in Brazil."
     )
     parser.add_argument(
         "--source",
         choices=["sample", "live"],
         default="sample",
-        help="Fonte de dados: 'sample' (CSV local) ou 'live' (coleta via python-jobspy).",
+        help="Data source: 'sample' (local CSV) or 'live' (scrape via python-jobspy).",
     )
     parser.add_argument(
         "--csv-path",
         type=Path,
         default=DEFAULT_SAMPLE_CSV,
-        help="Caminho do CSV de amostra (usado com --source sample).",
+        help="Path to the sample CSV file (used with --source sample).",
     )
     parser.add_argument(
         "--db-path",
         type=Path,
         default=None,
-        help="Caminho do banco SQLite de destino (padrão: JOBS_DB_PATH ou data/jobs.db).",
+        help="Target SQLite database path (default: JOBS_DB_PATH or data/jobs.db).",
     )
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="Recria a tabela jobs do zero antes de inserir (no modo sample é ativo por padrão).",
+        help="Recreate the jobs table from scratch before inserting (enabled by default in sample mode).",
     )
     parser.add_argument(
         "--append",
         action="store_true",
-        help="Mantém registros existentes ao rodar --source sample (faz upsert por vaga).",
+        help="Preserve existing records when running --source sample (upserts by job key).",
     )
     parser.add_argument(
         "--search-terms",
         type=str,
         default="AI Engineer,Machine Learning Engineer,Data Scientist",
-        help="Termos de busca separados por vírgula para --source live.",
+        help="Comma-separated search terms for --source live.",
     )
     parser.add_argument(
         "--location",
         type=str,
         default="Brazil",
-        help="Localização da busca para --source live.",
+        help="Target location for --source live.",
     )
     parser.add_argument(
         "--results-indeed",
         type=int,
         default=25,
-        help="Quantidade de vagas por termo no Indeed (fonte principal).",
+        help="Number of jobs requested per search term on Indeed (primary source).",
     )
     parser.add_argument(
         "--include-linkedin",
         action="store_true",
-        help="Inclui coleta conservadora no LinkedIn (lotes pequenos com pausa).",
+        help="Also scrape conservative LinkedIn batches (small size with delay).",
     )
     parser.add_argument(
         "--results-linkedin",
         type=int,
         default=10,
-        help="Quantidade máxima por termo no LinkedIn (limitado internamente a 15).",
+        help="Maximum jobs per search term on LinkedIn (internally capped at 15).",
     )
     parser.add_argument(
         "--hours-old",
         type=int,
         default=336,
-        help="Janela máxima de publicação das vagas em horas (padrão: 336 = 14 dias).",
+        help="Maximum age of job postings in hours (default: 336 = 14 days).",
     )
     return parser
 
 
 def main() -> None:
-    """Ponto de entrada da CLI de ingestão."""
+    """Entry point for the ingestion CLI."""
     configure_logging()
     args = build_parser().parse_args()
 
@@ -474,7 +475,7 @@ def main() -> None:
             reset=args.reset,
         )
 
-    print(f"Ingestão ({args.source}) finalizada com {count} registro(s) processado(s).")
+    print(f"Ingestion ({args.source}) completed with {count} record(s) processed.")
 
 
 if __name__ == "__main__":

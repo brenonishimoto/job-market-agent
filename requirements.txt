@@ -1,17 +1,17 @@
-# Orquestração & LLM
+# Orchestration & LLM
 langgraph>=0.3.0
 langchain-core>=0.3.0
 langchain-google-genai>=2.1.0
 python-dotenv>=1.0.1
 
-# Dados & Coleta
+# Data & Collection
 pandas>=2.2.0
 python-jobspy>=1.1.0
 
-# Busca Web
+# Web Search
 ddgs>=7.0.0
 
-# Validação & Qualidade
+# Validation & Quality
 pydantic>=2.9.0
 pytest>=8.3.0
 ruff>=0.8.0

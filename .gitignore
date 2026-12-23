@@ -1,9 +1,9 @@
-# Ambientes virtuais Python
+# Python virtual environments
 .venv/
 venv/
 env/
 
-# Caches e artefatos de build/testes
+# Caches, build artifacts, and test outputs
 __pycache__/
 *.py[cod]
 *$py.class
@@ -16,12 +16,12 @@ dist/
 htmlcov/
 .coverage
 
-# Variáveis de ambiente e segredos
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
 
-# Bancos de dados SQLite gerados localmente
+# Locally generated SQLite databases
 data/jobs.db
 data/*.db
 data/*.sqlite
@@ -30,11 +30,11 @@ data/*.sqlite3
 *.db-wal
 *.db-shm
 
-# Relatórios gerados em runtime (mantém .gitkeep e relatórios de exemplo)
+# Runtime-generated reports (keeps .gitkeep and example reports)
 reports/*.md
 !reports/example_*.md
 
-# Arquivos de IDE e sistema operacional
+# IDE and OS files
 .vscode/
 .idea/
 .DS_Store
